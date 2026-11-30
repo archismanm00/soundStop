@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Create listing | SoundStop</title>
+  <style>
+    body { margin: 0; background: #f5f6fa; color: #202635; font: 1rem/1.5 system-ui, sans-serif; }
+    main { max-width: 38rem; margin: 2rem auto; padding: 0 1rem; }
+    form { background: white; padding: 1.5rem; border: 1px solid #d9deea; border-radius: .6rem; }
+    label { display: block; margin-top: 1rem; font-weight: 600; }
+    input, select, textarea, button { box-sizing: border-box; padding: .6rem; font: inherit; }
+    input, select, textarea { width: 100%; }
+    button { margin-top: 1rem; cursor: pointer; }
+    #feedback { white-space: pre-wrap; }
+    :focus-visible { outline: 3px solid #3556b8; outline-offset: 2px; }
+  </style>
+</head>
+<body>
+  <main>
+    <a href="../browse/index.html">Browse listings</a>
+    <h1>Create a listing</h1>
+    <p>Local demo setup. Enter an existing seller profile ID to test creating listings.
+      Firebase seller identification is pending integration.</p>
+    <form id="listing-form" aria-busy="false">
+      <label for="seller">Seller profile ID</label>
+      <input id="seller" required pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}" autocomplete="off">
+      <label for="title">Title</label>
+      <input id="title" required maxlength="200">
+      <label for="description">Description</label>
+      <textarea id="description" rows="4"></textarea>
+      <label for="price">Price in USD</label>
+      <input id="price" type="number" required min="0" max="999999999.99" step="0.01">
+      <label for="condition">Condition</label>
+      <select id="condition" required>
+        <option value="">Choose a condition</option>
+        <option value="new">New</option>
+        <option value="like_new">Like new</option>
+        <option value="very_good">Very good</option>
+        <option value="good">Good</option>
+        <option value="acceptable">Acceptable</option>
+      </select>
+      <label for="stock">Stock quantity</label>
+      <input id="stock" type="number" required min="0" max="2147483647" step="1" value="1">
+      <label for="brand">Label or brand optional</label>
+      <input id="brand" maxlength="150">
+      <label for="year">Release year optional</label>
+      <input id="year" type="number" min="1000" max="9999" step="1">
+      <button id="submit" type="submit">Create listing</button>
+    </form>
+    <p id="feedback" role="status"></p>
+    <a id="browse-link" href="../browse/index.html" hidden>View listings in the marketplace</a>
+  </main>
+  <script>
+    const form = document.querySelector("#listing-form");
+    const submit = document.querySelector("#submit");
+    const feedback = document.querySelector("#feedback");
+    const browseLink = document.querySelector("#browse-link");
+    const field = (id) => document.getElementById(id);
+    let saving = false;
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (saving) return;
+      field("title").setCustomValidity("");
+      if (!field("title").value.trim()) {
+        field("title").setCustomValidity("Enter a listing title.");
+        field("title").reportValidity();
+        return;
+      }
+      const payload = {
+        seller_id: field("seller").value,
+        title: field("title").value.trim(),
+        description: field("description").value.trim(),
+        price_cents: Math.round(Number(field("price").value) * 100),
+        condition: field("condition").value,
+        inventory_quantity: Number(field("stock").value),
+        brand: field("brand").value.trim(),
+        release_year: field("year").value === "" ? null : Number(field("year").value),
+      };
+      saving = true;
+      submit.disabled = true;
+      form.setAttribute("aria-busy", "true");
+      feedback.textContent = "Saving listing…";
+      browseLink.hidden = true;
+      try {
+        const response = await fetch("http://localhost:5000/api/products", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await response.json();
+        if (!response.ok || !data.success || !data.product?.id) {
+          throw new Error(data.message || "The server could not create this listing.");
+        }
+        feedback.textContent = 'Created "' + data.product.title + '". Product ID: ' +
+          data.product.id + (payload.inventory_quantity === 0 ?
+            "\nAdd stock before this listing can appear in public browsing." : "");
+        browseLink.hidden = false;
+        form.reset();
+        field("seller").value = payload.seller_id;
+      } catch (error) {
+        feedback.textContent = error instanceof TypeError ?
+          "Could not confirm that the listing was saved. Check that the backend is running, then check the browse page before trying again." :
+          error.message;
+      } finally {
+        saving = false;
+        submit.disabled = false;
+        form.setAttribute("aria-busy", "false");
+      }
+    });
+    field("title").addEventListener("input", () => field("title").setCustomValidity(""));
+  </script>
+</body>
+</html>
