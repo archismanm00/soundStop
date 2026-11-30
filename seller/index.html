@@ -41,9 +41,17 @@
       <input id="brand" maxlength="150"></div>
       <div class="field"><label for="year">Release year optional</label>
       <input id="year" type="number" min="1000" max="9999" step="1"></div>
+      <fieldset>
+        <legend>Categories optional</legend>
+        <p class="help">Choose the categories buyers can use to find this listing.</p>
+        <div id="categories"></div>
+        <p id="category-feedback" role="status">Loading categories...</p>
+        <button id="reload-categories" type="button" hidden>Reload categories</button>
+      </fieldset>
       <button id="submit" type="submit">Create listing</button>
     </form>
     <p id="feedback" role="status"></p>
+    <button id="retry-categories" type="button" hidden>Retry saving categories</button>
     <a id="browse-link" href="../browse/index.html" hidden>View listings in the marketplace</a>
       </div>
     </div>
@@ -56,10 +64,79 @@
     const browseLink = document.querySelector("#browse-link");
     const field = (id) => document.getElementById(id);
     let saving = false;
+    let pendingCategories = null;
+    const categoryFeedback = field("category-feedback");
+    const reloadCategories = field("reload-categories");
+    const retryCategories = field("retry-categories");
+
+    async function loadCategories() {
+      reloadCategories.disabled = true;
+      categoryFeedback.textContent = "Loading categories...";
+      try {
+        const response = await fetch("http://localhost:5000/api/categories");
+        const data = await response.json();
+        if (!response.ok || !data.success || !Array.isArray(data.categories)) {
+          throw new Error("Could not load categories.");
+        }
+        const container = field("categories");
+        container.replaceChildren();
+        for (const category of data.categories) {
+          const label = document.createElement("label");
+          label.className = "category-choice";
+          const checkbox = document.createElement("input");
+          checkbox.type = "checkbox";
+          checkbox.name = "category";
+          checkbox.value = category.id;
+          label.append(checkbox, document.createTextNode(category.name));
+          container.append(label);
+        }
+        categoryFeedback.textContent = data.categories.length ? "" :
+          "No categories are available. You can still create your listing.";
+        reloadCategories.hidden = false;
+      } catch {
+        categoryFeedback.textContent =
+          "Categories could not be loaded. Reload them or create a listing without categories.";
+        reloadCategories.hidden = false;
+      } finally {
+        reloadCategories.disabled = false;
+      }
+    }
+
+    async function saveCategories() {
+      retryCategories.disabled = true;
+      try {
+        const response = await fetch(
+          "http://localhost:5000/api/products/" + encodeURIComponent(pendingCategories.productId) +
+          "/categories",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ category_ids: pendingCategories.categoryIds }),
+          },
+        );
+        const data = await response.json();
+        if (!response.ok || !data.success) throw new Error("Category assignment failed.");
+        feedback.textContent = pendingCategories.confirmation + "\nCategories saved.";
+        pendingCategories = null;
+        retryCategories.hidden = true;
+        form.inert = false;
+      } catch {
+        feedback.textContent = pendingCategories.confirmation +
+          "\nThe listing was created, but its categories could not be confirmed. " +
+          "Retry saving categories before creating another listing. " +
+          "Keep this page open to retain the retry.";
+        retryCategories.hidden = false;
+      } finally {
+        retryCategories.disabled = false;
+      }
+    }
+    reloadCategories.addEventListener("click", loadCategories);
+    retryCategories.addEventListener("click", saveCategories);
+    loadCategories();
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      if (saving) return;
+      if (saving || pendingCategories) return;
       field("title").setCustomValidity("");
       if (!field("title").value.trim()) {
         field("title").setCustomValidity("Enter a listing title.");
@@ -76,7 +153,12 @@
         brand: field("brand").value.trim(),
         release_year: field("year").value === "" ? null : Number(field("year").value),
       };
+      const categoryIds = Array.from(
+        form.querySelectorAll('input[name="category"]:checked'),
+        (checkbox) => checkbox.value,
+      );
       saving = true;
+      form.inert = true;
       submit.disabled = true;
       form.setAttribute("aria-busy", "true");
       feedback.textContent = "Saving listing…";
@@ -97,6 +179,14 @@
         browseLink.hidden = false;
         form.reset();
         field("seller").value = payload.seller_id;
+        if (categoryIds.length) {
+          pendingCategories = {
+            productId: data.product.id,
+            categoryIds,
+            confirmation: feedback.textContent,
+          };
+          await saveCategories();
+        }
       } catch (error) {
         feedback.textContent = error instanceof TypeError ?
           "Could not confirm that the listing was saved. Check that the backend is running, then check the browse page before trying again." :
@@ -105,6 +195,7 @@
         saving = false;
         submit.disabled = false;
         form.setAttribute("aria-busy", "false");
+        form.inert = pendingCategories !== null;
       }
     });
     field("title").addEventListener("input", () => field("title").setCustomValidity(""));
