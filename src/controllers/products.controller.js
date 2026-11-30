@@ -137,21 +137,30 @@ export async function getProduct(req, res) {
 
 // Browse active products
 export async function getProducts(req, res) {
-  const limit = Number.parseInt(req.query.limit ?? "20", 10);
-  const offset = Number.parseInt(req.query.offset ?? "0", 10);
+  const { q = "", condition = "", category_id = "", min_price_cents = "",
+    max_price_cents = "", limit: limitInput = "20", offset: offsetInput = "0" } = req.query;
+  const integerInput = (value) =>
+    typeof value === "string" && /^\d+$/.test(value) && Number.isSafeInteger(Number(value));
 
   if (
-    !Number.isInteger(limit) ||
-    limit < 1 ||
-    limit > 50 ||
-    !Number.isInteger(offset) ||
-    offset < 0
+    typeof q !== "string" || q.length > 200 ||
+    typeof condition !== "string" || (condition && !conditions.includes(condition)) ||
+    typeof category_id !== "string" || (category_id && !uuidRegex.test(category_id)) ||
+    !integerInput(limitInput) || Number(limitInput) < 1 || Number(limitInput) > 50 ||
+    !integerInput(offsetInput) ||
+    (min_price_cents !== "" && !integerInput(min_price_cents)) ||
+    (max_price_cents !== "" && !integerInput(max_price_cents)) ||
+    (min_price_cents !== "" && max_price_cents !== "" &&
+      Number(min_price_cents) > Number(max_price_cents))
   ) {
     return res.status(400).json({
       success: false,
-      message: "Invalid pagination parameters",
+      message: "Invalid search, filter, or pagination parameters",
     });
   }
+
+  const limit = Number(limitInput);
+  const offset = Number(offsetInput);
 
   try {
     const result = await pool.query(
@@ -177,9 +186,23 @@ export async function getProducts(req, res) {
       JOIN seller_profiles s ON p.seller_id = s.id
       WHERE p.status = 'active'
         AND p.inventory_quantity > 0
-      ORDER BY p.created_at DESC
+        AND ($3 = '' OR strpos(lower(p.title), lower($3)) > 0
+          OR strpos(lower(COALESCE(p.description, '')), lower($3)) > 0
+          OR strpos(lower(s.store_name), lower($3)) > 0)
+        AND ($4 = '' OR p.condition::text = $4)
+        AND ($5::bigint IS NULL OR p.price_cents >= $5)
+        AND ($6::bigint IS NULL OR p.price_cents <= $6)
+        AND ($7::uuid IS NULL OR EXISTS (
+          SELECT 1 FROM product_categories pc
+          JOIN categories c ON c.id = pc.category_id
+          WHERE pc.product_id = p.id AND c.id = $7 AND c.is_active = TRUE
+        ))
+      ORDER BY p.created_at DESC, p.id DESC
       LIMIT $1 OFFSET $2`,
-      [limit, offset],
+      [limit, offset, q.trim(), condition,
+        min_price_cents === "" ? null : Number(min_price_cents),
+        max_price_cents === "" ? null : Number(max_price_cents),
+        category_id || null],
     );
 
     return res.status(200).json({

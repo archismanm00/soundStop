@@ -20,7 +20,7 @@
 
     label { display: block; font-weight: 600; }
 
-    input, button {
+    input, select, button {
       padding: 0.55rem;
       font: inherit;
     }
@@ -51,96 +51,196 @@
     <p>SoundStop Marketplace</p>
     <h1>Browse music</h1>
 
-    <label for="search">Search loaded listings by title or seller</label>
-    <input id="search" type="search" placeholder="Try Rumours">
-
+    <form id="filters">
+      <label for="search">Search titles, descriptions, and sellers</label>
+      <input id="search" type="search" maxlength="200" placeholder="Try Rumours">
+      <label for="condition">Condition</label>
+      <select id="condition">
+        <option value="">All conditions</option>
+        <option value="new">New</option>
+        <option value="like_new">Like new</option>
+        <option value="very_good">Very good</option>
+        <option value="good">Good</option>
+        <option value="acceptable">Acceptable</option>
+      </select>
+      <label for="category">Category</label>
+      <select id="category"><option value="">All categories</option></select>
+      <p id="category-status" role="status"></p>
+      <label for="min-price">Minimum price in dollars</label>
+      <input id="min-price" type="number" min="0" step="0.01">
+      <label for="max-price">Maximum price in dollars</label>
+      <input id="max-price" type="number" min="0" step="0.01">
+      <button type="submit">Search</button>
+      <button type="reset">Clear filters</button>
+    </form>
     <p id="status" role="status"></p>
     <ul id="products" aria-label="Product listings"></ul>
     <button id="load-more" type="button">Load listings</button>
   </main>
 
+  <dialog id="details" aria-labelledby="detail-title">
+    <h2 id="detail-title">Product details</h2>
+    <p id="detail-status" role="status"></p>
+    <p id="detail-description"></p>
+    <button id="close-details" type="button">Close</button>
+  </dialog>
   <script>
-    const endpoint = "http://localhost:5000/api/products";
+    const api = "http://localhost:5000/api";
     const pageSize = 20;
-    const products = [];
-    const search = document.querySelector("#search");
+    const form = document.querySelector("#filters");
     const status = document.querySelector("#status");
-    const productList = document.querySelector("#products");
-    const loadMore = document.querySelector("#load-more");
+    const list = document.querySelector("#products");
+    const more = document.querySelector("#load-more");
+    const category = document.querySelector("#category");
+    const dialog = document.querySelector("#details");
     const dollars = new Intl.NumberFormat("en-US", {
-      style: "currency",
-      currency: "USD",
+      style: "currency", currency: "USD",
     });
+    let products = [];
+    let filters = new URLSearchParams();
+    let pendingRequest;
+    let detailRequest;
+
+    async function readJson(url, signal) {
+      const response = await fetch(url, { signal });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || "Request failed");
+      }
+      return data;
+    }
+
+    async function showDetails(product) {
+      detailRequest?.abort();
+      detailRequest = new AbortController();
+      document.querySelector("#detail-title").textContent = product.title;
+      document.querySelector("#detail-description").textContent = "";
+      const feedback = document.querySelector("#detail-status");
+      feedback.textContent = "Loading details…";
+      dialog.showModal();
+      try {
+        const data = await readJson(
+          api + "/products/" + encodeURIComponent(product.id), detailRequest.signal,
+        );
+        feedback.textContent =
+          dollars.format(Number(data.product.price_cents) / 100) +
+          " · " + data.product.condition.replaceAll("_", " ");
+        document.querySelector("#detail-description").textContent =
+          data.product.description || "No description provided.";
+      } catch (error) {
+        if (error.name !== "AbortError") {
+          feedback.textContent = "Could not load product details. Close and try again.";
+        }
+      }
+    }
 
     function renderProducts() {
-      const query = search.value.trim().toLowerCase();
-      const matches = products.filter((product) =>
-        [product.title, product.store_name].some((value) =>
-          (value ?? "").toLowerCase().includes(query),
-        ),
-      );
-
-      productList.replaceChildren();
-
-      for (const product of matches) {
+      list.replaceChildren();
+      for (const product of products) {
         const card = document.createElement("li");
         const title = document.createElement("h2");
-        const details = document.createElement("p");
+        const price = document.createElement("p");
         const seller = document.createElement("p");
-
+        const details = document.createElement("button");
         title.textContent = product.title;
-        const price = dollars.format(Number(product.price_cents) / 100);
-        const condition = product.condition.replaceAll("_", " ");
-        details.textContent = `${price} Â· ${condition}`;
-        seller.textContent = `Sold by ${product.store_name}`;
-
-        card.append(title, details, seller);
-        productList.append(card);
+        price.textContent = dollars.format(Number(product.price_cents) / 100) +
+          " · " + product.condition.replaceAll("_", " ");
+        seller.textContent = "Sold by " + product.store_name;
+        details.type = "button";
+        details.textContent = "View details";
+        details.setAttribute("aria-label", "View details for " + product.title);
+        details.addEventListener("click", () => showDetails(product));
+        card.append(title, price, seller, details);
+        list.append(card);
       }
-
-      if (products.length === 0) {
-        status.textContent = "No products are available yet.";
-      } else if (matches.length === 0) {
-        status.textContent = "No matches among the loaded listings.";
-      } else {
-        status.textContent = `Showing ${matches.length} of ${products.length} loaded listings.`;
-      }
+      status.textContent = products.length ?
+        "Showing " + products.length + " matching listings." :
+        "No products match these filters.";
     }
 
-    async function loadProducts() {
-      loadMore.disabled = true;
-      status.textContent = "Loading listingsâ€¦";
-
+    async function loadProducts(reset = false) {
+      pendingRequest?.abort();
+      const controller = new AbortController();
+      pendingRequest = controller;
+      if (reset) {
+        products = [];
+        list.replaceChildren();
+      }
+      more.disabled = true;
+      more.hidden = false;
+      status.textContent = "Loading listings…";
+      const params = new URLSearchParams(filters);
+      params.set("limit", pageSize);
+      params.set("offset", products.length);
       try {
-        const response = await fetch(
-          `${endpoint}?limit=${pageSize}&offset=${products.length}`,
-        );
-
-        if (!response.ok) {
-          throw new Error(`Product API returned HTTP ${response.status}`);
-        }
-
-        const data = await response.json();
-        if (!data.success || !Array.isArray(data.products)) {
-          throw new Error("Unexpected product API response");
-        }
-
+        const data = await readJson(api + "/products?" + params, controller.signal);
         products.push(...data.products);
         renderProducts();
-        loadMore.hidden = data.products.length < pageSize;
-        loadMore.textContent = "Load more";
+        more.hidden = data.products.length < pageSize;
+        more.textContent = "Load more";
       } catch (error) {
-        console.error(error);
-        status.textContent =
-          "Could not load listings. Check that SoundStop is running, then retry.";
-        loadMore.textContent = "Retry";
+        if (error.name !== "AbortError") {
+          status.textContent = "Could not load listings. Check the backend and retry.";
+          more.textContent = "Retry";
+        }
       } finally {
-        loadMore.disabled = false;
+        if (pendingRequest === controller) more.disabled = false;
       }
     }
 
-    search.addEventListener("input", renderProducts);
-    loadMore.addEventListener("click", loadProducts);
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const minimum = document.querySelector("#min-price");
+      const maximum = document.querySelector("#max-price");
+      maximum.setCustomValidity("");
+      if (minimum.value && maximum.value &&
+          Number(minimum.value) > Number(maximum.value)) {
+        maximum.setCustomValidity("Maximum price must be at least the minimum price.");
+        maximum.reportValidity();
+        return;
+      }
+      filters = new URLSearchParams();
+      for (const [key, value] of [
+        ["q", document.querySelector("#search").value.trim()],
+        ["condition", document.querySelector("#condition").value],
+        ["category_id", category.value],
+        ["min_price_cents", minimum.value === "" ? "" : Math.round(Number(minimum.value) * 100)],
+        ["max_price_cents", maximum.value === "" ? "" : Math.round(Number(maximum.value) * 100)],
+      ]) {
+        if (value !== "") filters.set(key, value);
+      }
+      loadProducts(true);
+    });
+    document.querySelector("#max-price").addEventListener("input", (event) => {
+      event.target.setCustomValidity("");
+    });
+    document.querySelector("#min-price").addEventListener("input", () => {
+      document.querySelector("#max-price").setCustomValidity("");
+    });
+    form.addEventListener("reset", () => {
+      document.querySelector("#max-price").setCustomValidity("");
+      filters = new URLSearchParams();
+      loadProducts(true);
+    });
+    more.addEventListener("click", () => loadProducts());
+    document.querySelector("#close-details").addEventListener("click", () => dialog.close());
+    dialog.addEventListener("close", () => detailRequest?.abort());
+
+    async function loadCategories() {
+      try {
+        const data = await readJson(api + "/categories");
+        for (const item of data.categories) {
+          const option = document.createElement("option");
+          option.value = item.id;
+          option.textContent = item.name;
+          category.append(option);
+        }
+      } catch {
+        document.querySelector("#category-status").textContent =
+          "Categories could not be loaded. Refresh to retry.";
+      }
+    }
+    loadCategories();
     loadProducts();
   </script>
 </body>

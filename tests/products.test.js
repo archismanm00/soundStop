@@ -66,6 +66,35 @@ describe("Product API", () => {
     expect(response.body.products.some((p) => p.id === productId)).toBe(true);
   });
 
+  it("should search the database before pagination", async () => {
+    const response = await request(app).get("/api/products").query({
+      q: "Beatles", condition: "very_good", min_price_cents: "2999",
+      max_price_cents: "2999", limit: "1",
+    });
+    expect(response.status).toBe(200);
+    expect(response.body.products.some((product) => product.id === productId)).toBe(true);
+  });
+
+  it("should exclude products outside the requested price range", async () => {
+    const response = await request(app).get("/api/products").query({
+      q: "Abbey Road", max_price_cents: "100",
+    });
+    expect(response.status).toBe(200);
+    expect(response.body.products.some((product) => product.id === productId)).toBe(false);
+  });
+
+  it.each([
+    { condition: "damaged" },
+    { min_price_cents: "3000", max_price_cents: "1000" },
+    { min_price_cents: "-1" },
+    { limit: "20oops" },
+    { category_id: "invalid" },
+    { q: ["one", "two"] },
+  ])("should reject invalid catalog parameters %j", async (query) => {
+    const response = await request(app).get("/api/products").query(query);
+    expect(response.status).toBe(400);
+  });
+
   it("should reject invalid product information", async () => {
     const response = await request(app).post("/api/products").send({
       seller_id: sellerId,
