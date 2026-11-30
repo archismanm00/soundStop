@@ -4,57 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Browse Music | SoundStop</title>
-  <style>
-    body {
-      margin: 0;
-      background: #f5f6fa;
-      color: #202635;
-      font: 1rem/1.5 system-ui, sans-serif;
-    }
-
-    main {
-      max-width: 64rem;
-      margin: 2rem auto;
-      padding: 0 1rem;
-    }
-
-    label { display: block; font-weight: 600; }
-
-    input, select, button {
-      padding: 0.55rem;
-      font: inherit;
-    }
-
-    #products {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
-      gap: 1rem;
-      padding: 0;
-      list-style: none;
-    }
-
-    #products li {
-      padding: 1rem;
-      background: white;
-      border: 1px solid #d9deea;
-      border-radius: 0.6rem;
-    }
-
-    #products h2 {
-      margin: 0 0 0.5rem;
-      font-size: 1.15rem;
-    }
-  </style>
+  <link rel="stylesheet" href="../assets/storefront.css">
 </head>
 <body>
+  <nav aria-label="Main navigation"><a class="brand" href="../browse/index.html">SoundStop</a><a href="../browse/index.html" aria-current="page">Browse music</a><a href="../seller/index.html" >Sell music</a></nav>
   <main>
-    <p>SoundStop Marketplace</p>
-    <h1>Browse music</h1>
+    <h1>Find your next<br>favorite record.</h1>
+    <p class="intro">Explore vinyl, CDs, and cassettes from independent sellers.</p>
 
     <form id="filters">
-      <label for="search">Search titles, descriptions, and sellers</label>
-      <input id="search" type="search" maxlength="200" placeholder="Try Rumours">
-      <label for="condition">Condition</label>
+      <div><label for="search">Search titles, descriptions, and sellers</label>
+      <input id="search" type="search" maxlength="200" placeholder="Try Rumours"></div>
+      <div><label for="condition">Condition</label>
       <select id="condition">
         <option value="">All conditions</option>
         <option value="new">New</option>
@@ -62,16 +23,16 @@
         <option value="very_good">Very good</option>
         <option value="good">Good</option>
         <option value="acceptable">Acceptable</option>
-      </select>
-      <label for="category">Category</label>
-      <select id="category"><option value="">All categories</option></select>
+      </select></div>
+      <div><label for="category">Category</label>
+      <select id="category"><option value="">All categories</option></select></div>
       <p id="category-status" role="status"></p>
-      <label for="min-price">Minimum price in dollars</label>
-      <input id="min-price" type="number" min="0" step="0.01">
-      <label for="max-price">Maximum price in dollars</label>
-      <input id="max-price" type="number" min="0" step="0.01">
-      <button type="submit">Search</button>
-      <button type="reset">Clear filters</button>
+      <div><label for="min-price">Minimum price in dollars</label>
+      <input id="min-price" type="number" min="0" step="0.01"></div>
+      <div><label for="max-price">Maximum price in dollars</label>
+      <input id="max-price" type="number" min="0" step="0.01"></div>
+      <div class="filter-actions"><button type="submit">Search</button>
+      <button type="reset">Clear filters</button></div>
     </form>
     <p id="status" role="status"></p>
     <ul id="products" aria-label="Product listings"></ul>
@@ -84,6 +45,7 @@
     <p id="detail-description"></p>
     <button id="close-details" type="button">Close</button>
   </dialog>
+  <footer>SoundStop</footer>
   <script>
     const api = "http://localhost:5000/api";
     const pageSize = 20;
@@ -126,7 +88,11 @@
           dollars.format(Number(data.product.price_cents) / 100) +
           " · " + data.product.condition.replaceAll("_", " ");
         document.querySelector("#detail-description").textContent =
-          data.product.description || "No description provided.";
+          (data.product.description || "No description provided.") +
+          "\n\nSeller: " + data.product.store_name +
+          "\nAvailable stock: " + data.product.inventory_quantity +
+          (data.product.brand ? "\nLabel or brand: " + data.product.brand : "") +
+          (data.product.release_year ? "\nReleased: " + data.product.release_year : "");
       } catch (error) {
         if (error.name !== "AbortError") {
           feedback.textContent = "Could not load product details. Close and try again.";
@@ -142,6 +108,26 @@
         const price = document.createElement("p");
         const seller = document.createElement("p");
         const details = document.createElement("button");
+        const artwork = document.createElement("div");
+        artwork.className = "artwork";
+        const record = document.createElement("div");
+        record.className = "record";
+        record.setAttribute("aria-hidden", "true");
+        artwork.append(record);
+        if (product.primary_image_url) {
+          try {
+            const url = new URL(product.primary_image_url);
+            if (["http:", "https:"].includes(url.protocol)) {
+              const image = document.createElement("img");
+              image.alt = product.title;
+              image.loading = "lazy";
+              image.src = url.href;
+              image.addEventListener("error", () => image.replaceWith(record));
+              artwork.replaceChildren(image);
+            }
+          } catch { /* Use the record illustration for invalid image URLs. */ }
+        }
+        seller.className = "seller";
         title.textContent = product.title;
         price.textContent = dollars.format(Number(product.price_cents) / 100) +
           " · " + product.condition.replaceAll("_", " ");
@@ -150,7 +136,7 @@
         details.textContent = "View details";
         details.setAttribute("aria-label", "View details for " + product.title);
         details.addEventListener("click", () => showDetails(product));
-        card.append(title, price, seller, details);
+        card.append(artwork, title, price, seller, details);
         list.append(card);
       }
       status.textContent = products.length ?
