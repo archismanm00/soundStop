@@ -46,6 +46,8 @@ dialog::backdrop { background:#18221bc4; }
 .seller-layout h1 { font-size:clamp(38px,5vw,62px); }
 #listing-form { background:#fffdf8; border:1px solid var(--line); padding:28px; border-radius:6px; }
 fieldset { border:0; padding:0; margin:0 0 24px; }
+.category-choice { display:flex; align-items:center; gap:10px; padding:6px 0; font-size:15px; font-weight:400; }
+.category-choice input { width:18px; min-height:18px; height:18px; accent-color:var(--accent); }
 legend { font-weight:700; padding:0 0 14px; font-size:20px; }
 .field { margin-bottom:18px; }
 .field-row { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
