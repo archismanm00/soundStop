@@ -1,3 +1,4 @@
+
 services:
   backend:
     build:
@@ -11,12 +12,40 @@ services:
       NODE_ENV: ${NODE_ENV}
       PORT: ${PORT}
       DATABASE_URL: ${DATABASE_URL}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY}
+      STRIPE_WEBHOOK_SECRET_FILE: /run/stripe/stripe-webhook-secret
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/firebase-service-account.json
+      FIREBASE_PROJECT_ID: soundstop
+      ADMIN_FIREBASE_UIDS: ${ADMIN_FIREBASE_UIDS}
     volumes:
       - .:/app
       - /app/node_modules
+      - "E:/soundStop-secrets/soundstop-firebase-adminsdk-fbsvc-b23f1c9a0d.json:/run/secrets/firebase-service-account.json:ro"
+      - stripe_webhook_secret:/run/stripe:ro
     depends_on:
       db:
         condition: service_healthy
+      stripe-cli:
+        condition: service_healthy
+
+  stripe-cli:
+    build:
+      context: .
+      dockerfile: Dockerfile.stripe-cli
+    container_name: soundstop-stripe-cli
+    restart: unless-stopped
+    environment:
+      STRIPE_API_KEY: ${STRIPE_SECRET_KEY}
+      STRIPE_FORWARD_TO: http://backend:5000/api/checkout/webhook
+      STRIPE_WEBHOOK_SECRET_FILE: /run/stripe/stripe-webhook-secret
+    volumes:
+      - stripe_webhook_secret:/run/stripe
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /run/stripe/stripe-webhook-secret"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+      start_period: 5s
 
   db:
     image: postgres:17-alpine
@@ -38,3 +67,4 @@ services:
 
 volumes:
   postgres_data:
+  stripe_webhook_secret:

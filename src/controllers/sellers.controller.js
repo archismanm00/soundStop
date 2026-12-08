@@ -1,29 +1,44 @@
 import { pool } from "../db/pool.js";
 
 export async function createSeller(req, res) {
-  const { user_id, store_name, store_description } = req.body;
-
-  const uuidRegex =
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const { store_name, store_description } = req.body;
 
   if (
-    !uuidRegex.test(user_id || "") ||
     typeof store_name !== "string" ||
     !store_name.trim() ||
     (store_description != null && typeof store_description !== "string")
   ) {
     return res.status(400).json({
       success: false,
-      message: "A valid user ID and store name are required",
+      message: "A valid store name is required",
     });
   }
 
   try {
+    // Resolve the application user from the verified Firebase identity.
+    const userResult = await pool.query(
+      "SELECT id FROM users WHERE firebase_uid = $1",
+      [req.user.uid],
+    );
+
+    if (userResult.rowCount === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "User profile not found. Synchronize your profile first.",
+      });
+    }
+
+    const userId = userResult.rows[0].id;
+
     const result = await pool.query(
-      `INSERT INTO seller_profiles (user_id, store_name, store_description)
+      `INSERT INTO seller_profiles (
+         user_id,
+         store_name,
+         store_description
+       )
        VALUES ($1, $2, $3)
        RETURNING id, user_id, store_name, store_description, is_active, created_at`,
-      [user_id, store_name.trim(), store_description?.trim() || null],
+      [userId, store_name.trim(), store_description?.trim() || null],
     );
 
     return res.status(201).json({
@@ -35,13 +50,6 @@ export async function createSeller(req, res) {
       return res.status(409).json({
         success: false,
         message: "This user already has a seller profile",
-      });
-    }
-
-    if (error.code === "23503") {
-      return res.status(404).json({
-        success: false,
-        message: "User not found",
       });
     }
 
@@ -69,9 +77,12 @@ export async function getSeller(req, res) {
 
   try {
     const result = await pool.query(
-      `SELECT id, user_id, store_name, store_description, is_active, created_at
+      /*`SELECT id, user_id, store_name, store_description, is_active, created_at
        FROM seller_profiles
-       WHERE id = $1`,
+       WHERE id = $1`,*/
+      `SELECT id, store_name, store_description, created_at
+        FROM seller_profiles
+        WHERE id = $1`,
       [id],
     );
 

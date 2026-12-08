@@ -6,6 +6,7 @@ const uuidRegex =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Create a product
+/*
 export async function createProduct(req, res) {
   const {
     seller_id,
@@ -84,6 +85,97 @@ export async function createProduct(req, res) {
       message: "Could not create product",
     });
   }
+}*/
+
+// Create a product
+export async function createProduct(req, res) {
+  const {
+    title,
+    description,
+    price_cents,
+    condition,
+    inventory_quantity = 1,
+    brand,
+    release_year,
+  } = req.body;
+
+  if (
+    typeof title !== "string" ||
+    !title.trim() ||
+    !Number.isInteger(price_cents) ||
+    price_cents < 0 ||
+    !conditions.includes(condition) ||
+    !Number.isInteger(inventory_quantity) ||
+    inventory_quantity < 0 ||
+    (release_year != null &&
+      (!Number.isInteger(release_year) ||
+        release_year < 1000 ||
+        release_year > 9999))
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid product information",
+    });
+  }
+
+  try {
+    // Find the active seller profile belonging to the authenticated user.
+    const sellerResult = await pool.query(
+      `SELECT sp.id
+       FROM seller_profiles sp
+       JOIN users u ON u.id = sp.user_id
+       WHERE u.firebase_uid = $1
+       AND sp.is_active = TRUE`,
+      [req.user.uid],
+    );
+
+    if (sellerResult.rowCount === 0) {
+      return res.status(403).json({
+        success: false,
+        message: "Create an active seller profile before listing products",
+      });
+    }
+
+    const sellerId = sellerResult.rows[0].id;
+
+    const result = await pool.query(
+      `INSERT INTO products (
+        seller_id,
+        title,
+        description,
+        price_cents,
+        condition,
+        inventory_quantity,
+        brand,
+        release_year,
+        status
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active')
+      RETURNING *`,
+      [
+        sellerId,
+        title.trim(),
+        description || null,
+        price_cents,
+        condition,
+        inventory_quantity,
+        brand || null,
+        release_year || null,
+      ],
+    );
+
+    return res.status(201).json({
+      success: true,
+      product: result.rows[0],
+    });
+  } catch (error) {
+    console.error("Create product failed:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Could not create product",
+    });
+  }
 }
 
 // Retrieve a single product
@@ -137,20 +229,35 @@ export async function getProduct(req, res) {
 
 // Browse active products
 export async function getProducts(req, res) {
-  const { q = "", condition = "", category_id = "", min_price_cents = "",
-    max_price_cents = "", limit: limitInput = "20", offset: offsetInput = "0" } = req.query;
+  const {
+    q = "",
+    condition = "",
+    category_id = "",
+    min_price_cents = "",
+    max_price_cents = "",
+    limit: limitInput = "20",
+    offset: offsetInput = "0",
+  } = req.query;
   const integerInput = (value) =>
-    typeof value === "string" && /^\d+$/.test(value) && Number.isSafeInteger(Number(value));
+    typeof value === "string" &&
+    /^\d+$/.test(value) &&
+    Number.isSafeInteger(Number(value));
 
   if (
-    typeof q !== "string" || q.length > 200 ||
-    typeof condition !== "string" || (condition && !conditions.includes(condition)) ||
-    typeof category_id !== "string" || (category_id && !uuidRegex.test(category_id)) ||
-    !integerInput(limitInput) || Number(limitInput) < 1 || Number(limitInput) > 50 ||
+    typeof q !== "string" ||
+    q.length > 200 ||
+    typeof condition !== "string" ||
+    (condition && !conditions.includes(condition)) ||
+    typeof category_id !== "string" ||
+    (category_id && !uuidRegex.test(category_id)) ||
+    !integerInput(limitInput) ||
+    Number(limitInput) < 1 ||
+    Number(limitInput) > 50 ||
     !integerInput(offsetInput) ||
     (min_price_cents !== "" && !integerInput(min_price_cents)) ||
     (max_price_cents !== "" && !integerInput(max_price_cents)) ||
-    (min_price_cents !== "" && max_price_cents !== "" &&
+    (min_price_cents !== "" &&
+      max_price_cents !== "" &&
       Number(min_price_cents) > Number(max_price_cents))
   ) {
     return res.status(400).json({
@@ -185,6 +292,7 @@ export async function getProducts(req, res) {
       FROM products p
       JOIN seller_profiles s ON p.seller_id = s.id
       WHERE p.status = 'active'
+        AND p.admin_hidden = FALSE
         AND p.inventory_quantity > 0
         AND ($3 = '' OR strpos(lower(p.title), lower($3)) > 0
           OR strpos(lower(COALESCE(p.description, '')), lower($3)) > 0
@@ -199,10 +307,15 @@ export async function getProducts(req, res) {
         ))
       ORDER BY p.created_at DESC, p.id DESC
       LIMIT $1 OFFSET $2`,
-      [limit, offset, q.trim(), condition,
+      [
+        limit,
+        offset,
+        q.trim(),
+        condition,
         min_price_cents === "" ? null : Number(min_price_cents),
         max_price_cents === "" ? null : Number(max_price_cents),
-        category_id || null],
+        category_id || null,
+      ],
     );
 
     return res.status(200).json({
@@ -254,8 +367,9 @@ export async function addProductCategories(req, res) {
     client = await pool.connect();
     await client.query("BEGIN");
 
+    // Check whether the product exists.
     const product = await client.query(
-      "SELECT id FROM products WHERE id = $1",
+      "SELECT id, seller_id FROM products WHERE id = $1",
       [id],
     );
 
@@ -265,6 +379,28 @@ export async function addProductCategories(req, res) {
       return res.status(404).json({
         success: false,
         message: "Product not found",
+      });
+    }
+
+    //console.log("Category assignment Firebase UID:", req.user.uid);
+    // Verify that the authenticated user owns this product.
+    const ownership = await client.query(
+      `SELECT p.id
+      FROM products p
+      JOIN seller_profiles sp ON sp.id = p.seller_id
+      JOIN users u ON u.id = sp.user_id
+      WHERE p.id = $1
+      AND u.firebase_uid = $2`,
+      [id, req.user.uid],
+    );
+    //console.log("Ownership matches:", ownership.rowCount);
+
+    if (ownership.rowCount === 0) {
+      await client.query("ROLLBACK");
+
+      return res.status(403).json({
+        success: false,
+        message: "You are not authorized to modify this product",
       });
     }
 
@@ -367,6 +503,235 @@ export async function getProductCategories(req, res) {
     return res.status(500).json({
       success: false,
       message: "Could not retrieve product categories",
+    });
+  }
+}
+
+async function getAuthenticatedSellerId(firebaseUid) {
+  const result = await pool.query(
+    `SELECT sp.id
+     FROM seller_profiles sp
+     JOIN users u ON u.id = sp.user_id
+     WHERE u.firebase_uid = $1
+       AND sp.is_active = TRUE`,
+    [firebaseUid],
+  );
+
+  return result.rows[0]?.id ?? null;
+}
+
+// GET /api/products/mine
+export async function getMyProducts(req, res) {
+  try {
+    const sellerId = await getAuthenticatedSellerId(req.user.uid);
+
+    if (!sellerId) {
+      return res.status(403).json({
+        success: false,
+        message: "An active seller profile is required",
+      });
+    }
+
+    const result = await pool.query(
+      `SELECT
+         p.*,
+         (
+           SELECT pi.image_url
+           FROM product_images pi
+           WHERE pi.product_id = p.id
+             AND pi.is_primary = TRUE
+           LIMIT 1
+         ) AS primary_image_url,
+         COALESCE(
+           (
+             SELECT json_agg(
+               json_build_object(
+                 'id', pi.id,
+                 'image_url', pi.image_url,
+                 'display_order', pi.display_order,
+                 'is_primary', pi.is_primary
+               )
+               ORDER BY pi.display_order, pi.created_at
+             )
+             FROM product_images pi
+             WHERE pi.product_id = p.id
+           ),
+           '[]'::json
+         ) AS images
+       FROM products p
+       WHERE p.seller_id = $1
+       ORDER BY p.created_at DESC`,
+      [sellerId],
+    );
+
+    return res.status(200).json({
+      success: true,
+      count: result.rowCount,
+      products: result.rows,
+    });
+  } catch (error) {
+    console.error("Get seller products failed:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Could not retrieve your listings",
+    });
+  }
+}
+
+// PATCH /api/products/:id
+export async function updateMyProduct(req, res) {
+  const { id } = req.params;
+
+  if (!uuidRegex.test(id)) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid product ID",
+    });
+  }
+
+  const allowedFields = {
+    title: (value) =>
+      typeof value === "string" &&
+      value.trim().length > 0 &&
+      value.trim().length <= 200,
+    description: (value) => value === null || typeof value === "string",
+    price_cents: (value) => Number.isSafeInteger(value) && value >= 0,
+    condition: (value) => conditions.includes(value),
+    inventory_quantity: (value) => Number.isInteger(value) && value >= 0,
+    brand: (value) =>
+      value === null || (typeof value === "string" && value.length <= 150),
+    release_year: (value) =>
+      value === null ||
+      (Number.isInteger(value) && value >= 1000 && value <= 9999),
+    status: (value) => ["draft", "active", "inactive"].includes(value),
+  };
+
+  const updates = [];
+  const values = [];
+
+  for (const [field, value] of Object.entries(req.body ?? {})) {
+    if (!Object.hasOwn(allowedFields, field)) {
+      return res.status(400).json({
+        success: false,
+        message: `Field '${field}' cannot be updated`,
+      });
+    }
+
+    if (!allowedFields[field](value)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid value for '${field}'`,
+      });
+    }
+
+    values.push(field === "title" ? value.trim() : value);
+    updates.push(`${field} = $${values.length}`);
+  }
+
+  if (updates.length === 0) {
+    return res.status(400).json({
+      success: false,
+      message: "Provide at least one field to update",
+    });
+  }
+
+  try {
+    const sellerId = await getAuthenticatedSellerId(req.user.uid);
+
+    if (!sellerId) {
+      return res.status(403).json({
+        success: false,
+        message: "An active seller profile is required",
+      });
+    }
+
+    values.push(id, sellerId);
+
+    const result = await pool.query(
+      `UPDATE products
+       SET ${updates.join(", ")},
+           updated_at = NOW()
+       WHERE id = $${values.length - 1}
+         AND seller_id = $${values.length}
+         AND status <> 'sold'
+       RETURNING *`,
+      values,
+    );
+
+    if (result.rowCount === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Listing not found or cannot be edited",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Listing updated successfully",
+      product: result.rows[0],
+    });
+  } catch (error) {
+    console.error("Update seller product failed:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Could not update listing",
+    });
+  }
+}
+
+// DELETE /api/products/:id
+// Soft deletion: preserve products, images, and historical references.
+export async function deactivateMyProduct(req, res) {
+  const { id } = req.params;
+
+  if (!uuidRegex.test(id)) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid product ID",
+    });
+  }
+
+  try {
+    const sellerId = await getAuthenticatedSellerId(req.user.uid);
+
+    if (!sellerId) {
+      return res.status(403).json({
+        success: false,
+        message: "An active seller profile is required",
+      });
+    }
+
+    const result = await pool.query(
+      `UPDATE products
+       SET status = 'inactive',
+           updated_at = NOW()
+       WHERE id = $1
+         AND seller_id = $2
+         AND status <> 'sold'
+       RETURNING id, title, status`,
+      [id, sellerId],
+    );
+
+    if (result.rowCount === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Listing not found or cannot be deactivated",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Listing deactivated successfully",
+      product: result.rows[0],
+    });
+  } catch (error) {
+    console.error("Deactivate seller product failed:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Could not deactivate listing",
     });
   }
 }

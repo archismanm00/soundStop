@@ -1,0 +1,9 @@
+
+FROM stripe/stripe-cli:latest
+
+COPY scripts/stripe-listener.sh /usr/local/bin/stripe-listener.sh
+
+RUN sed -i 's/\r$//' /usr/local/bin/stripe-listener.sh \
+    && chmod +x /usr/local/bin/stripe-listener.sh
+
+ENTRYPOINT ["/bin/sh", "/usr/local/bin/stripe-listener.sh"]
